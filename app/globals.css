@@ -1,26 +1,54 @@
 @import "tailwindcss";
 
-:root {
-  --background: #ffffff;
-  --foreground: #171717;
+@theme {
+  --color-wash: #f6f4fb;
+  --color-surface: #ffffff;
+  --color-ink: #262046;
+  --color-ink-2: #4a4468;
+  --color-mute: #77718f;
+  --color-line: #e7e3f3;
+  --color-lav: #6e5bef;
+  --color-lav-deep: #5240d6;
+  --color-lav-soft: #ece9fe;
+  --color-coral: #f0705a;
+  --color-coral-deep: #d9533c;
+  --color-coral-soft: #ffe8e2;
+  --color-mint: #23936f;
+  --color-mint-soft: #ddf3ea;
+  --color-amber: #b7791f;
+  --color-amber-soft: #fdf0d5;
+  --font-display: var(--font-bricolage), system-ui, sans-serif;
+  --font-sans: var(--font-figtree), system-ui, sans-serif;
 }
 
-@theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
+@layer base {
+  h1, h2, h3 {
+    @apply font-display text-ink;
+    letter-spacing: -0.015em;
+  }
+  h1 { @apply font-semibold; }
+  h2, h3 { @apply font-semibold; }
+  :focus-visible {
+    @apply outline-2 outline-offset-2 outline-lav rounded-md;
+  }
+  .tabular { font-variant-numeric: tabular-nums; }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation: none !important; transition: none !important; }
   }
 }
 
-body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+@utility page { @apply mx-auto w-full max-w-[1100px] px-4 md:px-8 py-6 md:py-9; }
+@utility surface { @apply bg-surface rounded-xl border border-line; }
+@utility btn { @apply inline-flex items-center justify-center gap-2 rounded-full px-4 h-10 text-[14px] font-semibold transition-colors disabled:opacity-50 disabled:cursor-not-allowed; }
+@utility btn-primary { @apply btn bg-lav text-white hover:bg-lav-deep; }
+@utility btn-coral { @apply btn bg-coral text-white hover:bg-coral-deep; }
+@utility btn-soft { @apply btn bg-lav-soft text-lav-deep hover:bg-[#ddd8fd]; }
+@utility btn-ghost { @apply btn bg-transparent text-ink-2 hover:bg-lav-soft; }
+@utility btn-sm { @apply h-8 px-3 text-[13px]; }
+@utility field { @apply w-full rounded-lg border border-line bg-surface px-3 py-2 text-[14px] text-ink placeholder:text-mute focus:border-lav focus:outline-none focus:ring-2 focus:ring-lav/25; }
+@utility label { @apply block text-[13px] font-medium text-ink-2 mb-1; }
+@utility row { @apply flex items-center gap-3 py-3 border-b border-line last:border-b-0; }
+
+@layer base {
+  input.field, select.field { height: 2.5rem; }
 }
