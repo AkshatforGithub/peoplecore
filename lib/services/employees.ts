@@ -38,7 +38,7 @@ export async function listEmployees(user: User, url: URL) {
   return paged(rows.map(({ total: _t, ...r }) => r), rows[0]?.total ?? 0, pg);
 }
 
-export async function getEmployee(user: User, id: string) {
+export async function getEmployee(user: User, id: string): Promise<Record<string, unknown>> {
   const [emp] = await query(
     `SELECT ${DIRECTORY}, e.tz, e.exited_on, e.exit_reason FROM employees e
        LEFT JOIN departments d ON d.id = e.department_id LEFT JOIN employees m ON m.id = e.manager_id WHERE e.id = $1`,
