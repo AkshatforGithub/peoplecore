@@ -198,7 +198,7 @@ export async function myPayslips(user: User) {
 
 /** A payslip: its owner once the run is final; payroll and HR any time. Views by others are audited. */
 export async function getPayslip(user: User, id: number) {
-  const [slip] = await query<Record<string, unknown> & { employee_id: string; status: string }>(
+  const [slip] = await query<Record<string, unknown> & { employee_id: string; status: string; gross: string; deductions: string; net: string }>(
     `SELECT s.*, r.period_id, r.status, e.name, e.title, d.name AS department, p.start_date, p.end_date
        FROM payslips s JOIN payroll_runs r ON r.id = s.run_id JOIN employees e ON e.id = s.employee_id
        JOIN payroll_periods p ON p.id = r.period_id LEFT JOIN departments d ON d.id = e.department_id WHERE s.id = $1`,

@@ -262,20 +262,24 @@ CREATE INDEX ON audit_log (at DESC);
 -- assistant: request metadata (no prompt text) and actions waiting for a human
 CREATE TABLE ai_requests (
   id bigserial PRIMARY KEY,
+  request_id text NOT NULL UNIQUE,
   user_id text NOT NULL REFERENCES employees(id),
   prompt_version text NOT NULL,
   mode text NOT NULL CHECK (mode IN ('model', 'template')),
   intent text NOT NULL,
   sources int NOT NULL DEFAULT 0,
-  ms int NOT NULL,
-  outcome text NOT NULL CHECK (outcome IN ('ok', 'refused', 'error', 'fallback')),
-  request_id text,
+  latency_ms int,
+  outcome text NOT NULL DEFAULT 'ok' CHECK (outcome IN ('ok', 'refused', 'error', 'fallback')),
   feedback text CHECK (feedback IN ('up', 'down')),
+  correction text,
   created_at timestamptz NOT NULL DEFAULT now()
 );
+CREATE INDEX ON ai_requests (user_id, created_at DESC);
 
+-- actions the assistant drafted; nothing happens until the user approves one
 CREATE TABLE ai_proposals (
   id serial PRIMARY KEY,
+  request_id text NOT NULL REFERENCES ai_requests(request_id),
   user_id text NOT NULL REFERENCES employees(id),
   kind text NOT NULL CHECK (kind IN ('leave_request')),
   payload jsonb NOT NULL,
