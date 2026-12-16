@@ -3,7 +3,7 @@ import { addDays } from "../calendar";
 import { pool, query } from "../db";
 import { forbidden } from "../errors";
 import type { User } from "../user";
-import { computeAttendance } from "./attendance";
+import { computeAttendanceMany } from "./attendance";
 
 /**
  * Workforce reports on synthetic data. Every figure says how it was calculated, so a reviewer can redo it.
@@ -15,14 +15,20 @@ export async function workforce(user: User) {
   const scope = user.role === "hr" ? "TRUE" : scopeSql(user, "e.id", p);
   const today = new Date().toISOString().slice(0, 10);
 
-  const byDepartment = await query(
+  const firstOfMonth = `${today.slice(0, 8)}01`;
+  const lastMonthEnd = addDays(firstOfMonth, -1);
+  const lastMonthStart = `${lastMonthEnd.slice(0, 8)}01`;
+  const year = Number(today.slice(0, 4));
+
+  // independent queries run together; the attendance batch needs only the list of people
+  const byDepartmentQ = query(
     `SELECT d.name AS department, count(*)::int AS headcount
        FROM employees e JOIN departments d ON d.id = e.department_id
       WHERE ${scope} AND e.status = 'active' GROUP BY d.name ORDER BY d.name`,
     p.values,
   );
 
-  const trend = await query<{ month: string; headcount: number; hires: number; exits: number; attrition_pct: string | null }>(
+  const trendQ = query<{ month: string; headcount: number; hires: number; exits: number; attrition_pct: string | null }>(
     `WITH months AS (
        SELECT to_char(m, 'YYYY-MM') AS month, m::date AS start, (m + interval '1 month - 1 day')::date AS finish
          FROM generate_series(date_trunc('month', $${p.values.length + 1}::date) - interval '11 months', date_trunc('month', $${p.values.length + 1}::date), interval '1 month') m
@@ -34,6 +40,21 @@ export async function workforce(user: User) {
        FROM months mo ORDER BY mo.month`,
     [...p.values, today],
   );
+  const peopleQ = query<{ id: string }>(
+    `SELECT e.id FROM employees e WHERE ${scope} AND e.status <> 'onboarding' AND e.hired_on <= $${p.values.length + 1}
+       AND (e.exited_on IS NULL OR e.exited_on >= $${p.values.length + 2})`,
+    [...p.values, lastMonthEnd, lastMonthStart],
+  );
+  const leaveQ = query(
+    `SELECT t.name AS leave_type, sum(b.entitled)::numeric(8,1) AS entitled, sum(b.used)::numeric(8,1) AS used,
+            round(100 * sum(b.used) / NULLIF(sum(b.entitled), 0), 1) AS utilisation_pct
+       FROM leave_balances b JOIN leave_types t ON t.id = b.leave_type JOIN employees e ON e.id = b.employee_id
+      WHERE ${scope} AND b.year = $${p.values.length + 1} GROUP BY t.name, t.paid ORDER BY t.paid DESC, t.name`,
+    [...p.values, year],
+  );
+  const attendanceQ = peopleQ.then((people) => computeAttendanceMany(pool, people.map((e) => e.id), lastMonthStart, lastMonthEnd));
+  const [byDepartment, trend, leave, attendanceRows] = await Promise.all([byDepartmentQ, trendQ, leaveQ, attendanceQ]);
+
   for (let i = 0; i < trend.length; i++) {
     const start = i > 0 ? trend[i - 1].headcount : trend[i].headcount;
     const avg = (start + trend[i].headcount) / 2;
@@ -41,15 +62,7 @@ export async function workforce(user: User) {
   }
 
   // attendance for the last full month, from the same calculation payroll uses
-  const firstOfMonth = `${today.slice(0, 8)}01`;
-  const lastMonthEnd = addDays(firstOfMonth, -1);
-  const lastMonthStart = `${lastMonthEnd.slice(0, 8)}01`;
-  const people = await query<{ id: string }>(
-    `SELECT e.id FROM employees e WHERE ${scope} AND e.status <> 'onboarding' AND e.hired_on <= $${p.values.length + 1}
-       AND (e.exited_on IS NULL OR e.exited_on >= $${p.values.length + 2})`,
-    [...p.values, lastMonthEnd, lastMonthStart],
-  );
-  const sums = (await Promise.all(people.map((e) => computeAttendance(pool, e.id, lastMonthStart, lastMonthEnd)))).map((a) => a.summary);
+  const sums = attendanceRows.map((a) => a.summary);
   const add = (k: keyof (typeof sums)[number]) => sums.reduce((s, x) => s + Number(x[k]), 0);
   const expected = add("employed_days") - add("paid_leave_days") - add("unpaid_leave_days");
   const attendance = {
@@ -62,15 +75,6 @@ export async function workforce(user: User) {
     overtime_hours: Math.round(add("overtime_hours") * 100) / 100,
     rate_pct: expected ? ((add("present_days") / expected) * 100).toFixed(1) : null,
   };
-
-  const year = Number(today.slice(0, 4));
-  const leave = await query(
-    `SELECT t.name AS leave_type, sum(b.entitled)::numeric(8,1) AS entitled, sum(b.used)::numeric(8,1) AS used,
-            round(100 * sum(b.used) / NULLIF(sum(b.entitled), 0), 1) AS utilisation_pct
-       FROM leave_balances b JOIN leave_types t ON t.id = b.leave_type JOIN employees e ON e.id = b.employee_id
-      WHERE ${scope} AND b.year = $${p.values.length + 1} GROUP BY t.name, t.paid ORDER BY t.paid DESC, t.name`,
-    [...p.values, year],
-  );
 
   return {
     scope: user.role === "hr" || user.role === "admin" ? "company" : "your reporting tree",

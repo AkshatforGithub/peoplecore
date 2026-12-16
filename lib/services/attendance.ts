@@ -17,14 +17,20 @@ export async function holidaySet(db: Db = pool, from = "1900-01-01", to = "2999-
   return new Set<string>(rows.map((r) => r.day));
 }
 
+const FALLBACK_SHIFT: Shift = { id: "general", start_time: "09:00", end_time: "18:00", break_minutes: 60 };
+
+function shiftPicker(rows: (Shift & { from_date: string })[]) {
+  const sorted = [...rows].sort((x, y) => (x.from_date < y.from_date ? 1 : -1));
+  return (day: string) => sorted.find((r) => r.from_date <= day) ?? sorted[sorted.length - 1] ?? FALLBACK_SHIFT;
+}
+
 async function shiftLookup(db: Db, employeeId: string) {
   const { rows } = await db.query<Shift & { from_date: string }>(
     `SELECT s.id, to_char(s.start_time, 'HH24:MI') AS start_time, to_char(s.end_time, 'HH24:MI') AS end_time, s.break_minutes, sa.from_date
-       FROM shift_assignments sa JOIN shifts s ON s.id = sa.shift_id WHERE sa.employee_id = $1 ORDER BY sa.from_date`,
+       FROM shift_assignments sa JOIN shifts s ON s.id = sa.shift_id WHERE sa.employee_id = $1`,
     [employeeId],
   );
-  const fallback: Shift = { id: "general", start_time: "09:00", end_time: "18:00", break_minutes: 60 };
-  return (day: string) => [...rows].reverse().find((r) => r.from_date <= day) ?? rows[0] ?? fallback;
+  return shiftPicker(rows);
 }
 
 export type DayStatus = "present" | "missing_out" | "leave" | "unpaid_leave" | "absent" | "holiday" | "weekend" | "not_employed";
@@ -47,60 +53,84 @@ export type AttendanceSummary = {
  * absences (a working day with neither). Used by the attendance screens and by payroll.
  */
 export async function computeAttendance(db: Db, employeeId: string, from: string, to: string) {
-  const [emp] = (await db.query("SELECT tz, hired_on, exited_on, status FROM employees WHERE id = $1", [employeeId])).rows;
-  if (!emp) throw notFound("Employee not found");
-  const events = (await db.query<{ id: string; kind: "in" | "out"; at: Date }>(
-    "SELECT id, kind, at FROM attendance_events WHERE employee_id = $1 AND at >= $2::date - 1 AND at < $3::date + 2 ORDER BY at",
-    [employeeId, from, to],
-  )).rows.map((e): ClockEvent => ({ id: Number(e.id), kind: e.kind, at: e.at }));
-  const days = pairEvents(events, emp.tz, await shiftLookup(db, employeeId)).filter((d) => d.work_date >= from && d.work_date <= to);
-  const byDate = new Map(days.map((d) => [d.work_date, d]));
-  const leave = (await db.query(
-    `SELECT l.start_date, l.end_date, t.paid, t.id AS leave_type FROM leave_requests l JOIN leave_types t ON t.id = l.leave_type
-      WHERE l.employee_id = $1 AND l.status = 'approved' AND l.start_date <= $3 AND l.end_date >= $2`,
-    [employeeId, from, to],
-  )).rows;
-  const holidays = await holidaySet(db, from, to);
-  const work = new Set(workingDays(from, to, holidays));
-  const lastDay = emp.exited_on ?? "9999-12-31";
-  const today = new Date().toISOString().slice(0, 10);
+  const [result] = await computeAttendanceMany(db, [employeeId], from, to);
+  if (!result) throw notFound("Employee not found");
+  return result;
+}
 
-  const calendar: { date: string; status: DayStatus; day?: WorkDay; leave_type?: string }[] = [];
-  const sum: AttendanceSummary = {
-    employee_id: employeeId, from, to, working_days: work.size, employed_days: 0, present_days: 0, paid_leave_days: 0,
-    unpaid_leave_days: 0, absent_days: 0, missing_out_days: 0, overtime_hours: 0,
-  };
-  for (let d = from; d <= to; d = addDays(d, 1)) {
-    const day = byDate.get(d);
-    const employed = d >= emp.hired_on && d <= lastDay && emp.status !== "onboarding";
-    if (day) {
-      calendar.push({ date: d, status: day.missing_out ? "missing_out" : "present", day });
-      sum.overtime_hours += day.overtime_hours;
+/**
+ * Same calculation for many people with five queries in one parallel round, instead of a round per person.
+ * Results come back in the order of `ids`; unknown ids are skipped.
+ */
+export async function computeAttendanceMany(db: Db, ids: string[], from: string, to: string) {
+  if (!ids.length) return [];
+  const [empRows, eventRows, shiftRows, leaveRows, holidays] = await Promise.all([
+    db.query("SELECT id, tz, hired_on, exited_on, status FROM employees WHERE id = ANY($1)", [ids]),
+    db.query<{ id: string; employee_id: string; kind: "in" | "out"; at: Date }>(
+      "SELECT id, employee_id, kind, at FROM attendance_events WHERE employee_id = ANY($1) AND at >= $2::date - 1 AND at < $3::date + 2 ORDER BY at",
+      [ids, from, to],
+    ),
+    db.query<Shift & { from_date: string; employee_id: string }>(
+      `SELECT sa.employee_id, s.id, to_char(s.start_time, 'HH24:MI') AS start_time, to_char(s.end_time, 'HH24:MI') AS end_time, s.break_minutes, sa.from_date
+         FROM shift_assignments sa JOIN shifts s ON s.id = sa.shift_id WHERE sa.employee_id = ANY($1)`,
+      [ids],
+    ),
+    db.query(
+      `SELECT l.employee_id, l.start_date, l.end_date, t.paid, t.id AS leave_type FROM leave_requests l JOIN leave_types t ON t.id = l.leave_type
+        WHERE l.employee_id = ANY($1) AND l.status = 'approved' AND l.start_date <= $3 AND l.end_date >= $2`,
+      [ids, from, to],
+    ),
+    holidaySet(db, from, to),
+  ]);
+  const byEmp = new Map(empRows.rows.map((e) => [e.id as string, e]));
+  return ids.filter((id) => byEmp.has(id)).map((employeeId) => {
+    const emp = byEmp.get(employeeId)!;
+    const events = eventRows.rows.filter((e) => e.employee_id === employeeId).map((e): ClockEvent => ({ id: Number(e.id), kind: e.kind, at: e.at }));
+    const shiftFor = shiftPicker(shiftRows.rows.filter((r) => r.employee_id === employeeId));
+    const days = pairEvents(events, emp.tz, shiftFor).filter((d) => d.work_date >= from && d.work_date <= to);
+    const byDate = new Map(days.map((d) => [d.work_date, d]));
+    const leave = leaveRows.rows.filter((l) => l.employee_id === employeeId);
+    const work = new Set(workingDays(from, to, holidays));
+    const lastDay = emp.exited_on ?? "9999-12-31";
+    const today = new Date().toISOString().slice(0, 10);
+
+    const calendar: { date: string; status: DayStatus; day?: WorkDay; leave_type?: string }[] = [];
+    const sum: AttendanceSummary = {
+      employee_id: employeeId, from, to, working_days: work.size, employed_days: 0, present_days: 0, paid_leave_days: 0,
+      unpaid_leave_days: 0, absent_days: 0, missing_out_days: 0, overtime_hours: 0,
+    };
+    for (let d = from; d <= to; d = addDays(d, 1)) {
+      const day = byDate.get(d);
+      const employed = d >= emp.hired_on && d <= lastDay && emp.status !== "onboarding";
+      if (day) {
+        calendar.push({ date: d, status: day.missing_out ? "missing_out" : "present", day });
+        sum.overtime_hours += day.overtime_hours;
+      }
+      if (!work.has(d)) {
+        if (!day) calendar.push({ date: d, status: holidays.has(d) ? "holiday" : "weekend" });
+        continue;
+      }
+      if (!employed) {
+        if (!day) calendar.push({ date: d, status: "not_employed" });
+        continue;
+      }
+      sum.employed_days++;
+      const lv = leave.find((l) => d >= l.start_date && d <= l.end_date);
+      if (day) {
+        sum.present_days++;
+        if (day.missing_out) sum.missing_out_days++;
+      } else if (lv) {
+        calendar.push({ date: d, status: lv.paid ? "leave" : "unpaid_leave", leave_type: lv.leave_type });
+        if (lv.paid) sum.paid_leave_days++;
+        else sum.unpaid_leave_days++;
+      } else if (d < today) {
+        calendar.push({ date: d, status: "absent" });
+        sum.absent_days++;
+      }
     }
-    if (!work.has(d)) {
-      if (!day) calendar.push({ date: d, status: holidays.has(d) ? "holiday" : "weekend" });
-      continue;
-    }
-    if (!employed) {
-      if (!day) calendar.push({ date: d, status: "not_employed" });
-      continue;
-    }
-    sum.employed_days++;
-    const lv = leave.find((l) => d >= l.start_date && d <= l.end_date);
-    if (day) {
-      sum.present_days++;
-      if (day.missing_out) sum.missing_out_days++;
-    } else if (lv) {
-      calendar.push({ date: d, status: lv.paid ? "leave" : "unpaid_leave", leave_type: lv.leave_type });
-      if (lv.paid) sum.paid_leave_days++;
-      else sum.unpaid_leave_days++;
-    } else if (d < today) {
-      calendar.push({ date: d, status: "absent" });
-      sum.absent_days++;
-    }
-  }
-  sum.overtime_hours = Math.round(sum.overtime_hours * 100) / 100;
-  return { summary: sum, days: calendar };
+    sum.overtime_hours = Math.round(sum.overtime_hours * 100) / 100;
+    return { summary: sum, days: calendar };
+  });
 }
 
 function monthRange(url: URL) {
@@ -130,8 +160,8 @@ export async function teamAttendance(user: User, url: URL) {
        AND e.hired_on <= ${p.add(to)} AND (e.exited_on IS NULL OR e.exited_on >= ${p.add(from)}) ORDER BY e.name`,
     p.values,
   );
-  const items = [];
-  for (const person of people) items.push({ name: person.name, ...(await computeAttendance(pool, person.id, from, to)).summary });
+  const results = await computeAttendanceMany(pool, people.map((p) => p.id), from, to);
+  const items = results.map((r, i) => ({ name: people[i].name, ...r.summary }));
   return { from, to, items };
 }
 

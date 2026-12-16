@@ -61,10 +61,10 @@ UPDATE leave_balances b SET used = s.days
 FROM (SELECT employee_id, leave_type, sum(days) AS days FROM leave_requests WHERE status = 'approved' GROUP BY 1, 2) s
 WHERE b.employee_id = s.employee_id AND b.leave_type = s.leave_type AND b.year = 2026;
 
--- attendance for Nov 1 - Dec 15: every working day, in the employee's own time zone,
+-- attendance for Oct 1 - Dec 15: every working day, in the employee's own time zone,
 -- except approved leave, Dev's unexplained absence on Nov 26 and Leo's missing clock-out on Dec 14
 WITH days AS (
-  SELECT d::date AS day FROM generate_series('2026-11-01'::date, '2026-12-15'::date, '1 day') d
+  SELECT d::date AS day FROM generate_series('2026-10-01'::date, '2026-12-15'::date, '1 day') d
   WHERE EXTRACT(isodow FROM d) < 6 AND d::date NOT IN (SELECT day FROM holidays)
 ), work AS (
   SELECT e.id, e.tz, d.day, s.start_time, s.end_time, s.overnight

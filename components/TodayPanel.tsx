@@ -75,7 +75,9 @@ export default function TodayPanel({ user }: { user: DemoUser }) {
             {greeting}, {user.name.split(" ")[0]}
           </h1>
           <p className="text-ink-2 mt-1">
-            {clock.data?.clocked_in
+            {!emp.data || !clock.data
+              ? "Loading your day…"
+              : clock.data?.clocked_in
               ? `On shift since ${clockTime(clock.data.since, emp.data?.tz)}, ${Math.floor(worked / 3_600_000)}h ${Math.floor((worked % 3_600_000) / 60_000)}m so far.`
               : shift
                 ? `${shift.name}${shift.overnight ? ", ends next morning" : ""}.`

@@ -6,7 +6,7 @@ import { pool, query, tx } from "../db";
 import { AppError, conflict, forbidden, notFound, unprocessable } from "../errors";
 import { calculatePayslip, type Component, type PayInput, type Payslip } from "../payroll";
 import { requireRole, type User } from "../user";
-import { computeAttendance } from "./attendance";
+import { computeAttendanceMany } from "./attendance";
 
 type Period = { id: string; start_date: string; end_date: string };
 
@@ -35,21 +35,20 @@ export async function buildRunInputs(period: Period) {
   const components = await query<Component>(
     "SELECT code, name, kind, calc, amount::text AS amount FROM salary_components WHERE active ORDER BY kind, code",
   );
-  const inputs: PayInput[] = await Promise.all(
-    people.map(async (p) => {
-      const { summary } = await computeAttendance(pool, p.id, period.start_date, period.end_date);
-      if (!p.base) throw unprocessable("NO_SALARY", `No salary on record for ${p.id}`);
-      return {
-        employeeId: p.id,
-        baseMonthly: p.base,
-        workingDays: summary.working_days,
-        employedDays: summary.employed_days,
-        lopDays: summary.unpaid_leave_days + summary.absent_days,
-        overtimeHours: summary.overtime_hours,
-        components,
-      };
-    }),
-  );
+  const attendance = await computeAttendanceMany(pool, people.map((p) => p.id), period.start_date, period.end_date);
+  const inputs: PayInput[] = people.map((p, i) => {
+    const summary = attendance[i].summary;
+    if (!p.base) throw unprocessable("NO_SALARY", `No salary on record for ${p.id}`);
+    return {
+      employeeId: p.id,
+      baseMonthly: p.base,
+      workingDays: summary.working_days,
+      employedDays: summary.employed_days,
+      lopDays: summary.unpaid_leave_days + summary.absent_days,
+      overtimeHours: summary.overtime_hours,
+      components,
+    };
+  });
   const payable = inputs.filter((i) => i.employedDays > 0);
   const hash = createHash("sha256").update(JSON.stringify({ period: period.id, inputs: payable })).digest("hex");
   return { inputs: payable, hash };
