@@ -49,7 +49,8 @@ INSERT INTO leave_types (id, name, paid, yearly_days) VALUES
   ('annual', 'Annual leave', true, 18), ('sick', 'Sick leave', true, 8), ('unpaid', 'Unpaid leave', false, 30);
 
 INSERT INTO leave_balances (employee_id, leave_type, year, entitled)
-SELECT e.id, t.id, 2026, t.yearly_days FROM employees e CROSS JOIN leave_types t WHERE e.status <> 'exited';
+SELECT e.id, t.id, y, t.yearly_days FROM employees e CROSS JOIN leave_types t CROSS JOIN (VALUES (2026), (2027)) years(y)
+WHERE e.status <> 'exited';
 
 INSERT INTO leave_requests (employee_id, leave_type, start_date, end_date, days, reason, status, manager_by, hr_by) VALUES
   ('rohan', 'annual', '2026-11-16', '2026-11-17', 2, 'Family function', 'approved', 'anita', 'meera'),
