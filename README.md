@@ -1,5 +1,7 @@
 # PeopleCore
 
+**Live:** https://peoplecore-ecru.vercel.app
+
 An HR system for a small company. It covers the employee directory and org chart, onboarding and offboarding, attendance with night shifts, leave with an approval chain, salary and payroll runs, payslips, performance reviews, documents and an audit log. An "Ask HR" assistant answers questions from your own records and the HR policies.
 
 Built with Next.js (App Router, TypeScript, Tailwind), PostgreSQL on Neon through `pg`, zod for input validation, decimal.js for money, and the AI SDK for the assistant.
