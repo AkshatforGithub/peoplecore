@@ -85,7 +85,7 @@ export default function Shell({ children }: { children: ReactNode }) {
           ))}
         </nav>
       </header>
-      <main className="flex-1">{children}</main>
+      <main className="flex-1 pb-20 md:pb-0">{children}</main>
       <button
         className="sm:hidden fixed bottom-4 right-4 z-30 btn-primary shadow-lg shadow-lav/30"
         onClick={() => setAskOpen(true)}

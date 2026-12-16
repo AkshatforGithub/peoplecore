@@ -1,6 +1,6 @@
 "use client";
 import { useState } from "react";
-import { clockTime, longDate, post, shortDate, statusText, useApi } from "@/lib/client";
+import { clockTime, longDate, post, shortDate, statusText, useApi, useCurrentUser } from "@/lib/client";
 import { Avatar, Empty, ErrorBox, Loading, Notice } from "./ui";
 
 type LeaveRow = { id: number; employee_id: string; name: string; type_name: string; start_date: string; end_date: string; days: string; reason: string; status: string };
@@ -8,6 +8,7 @@ type Correction = { id: number; employee_id: string; name: string; tz: string; w
 
 /** Everything waiting on the signed-in person: leave (manager or HR step) and attendance corrections. */
 export default function Approvals({ includeCorrections = true }: { includeCorrections?: boolean }) {
+  const me = useCurrentUser();
   const leave = useApi<{ items: LeaveRow[] }>("/api/leave?view=approvals");
   const corr = useApi<{ items: Correction[] }>(includeCorrections ? "/api/attendance/corrections" : null);
   const [msg, setMsg] = useState<{ kind: "ok" | "error"; text: string } | null>(null);
@@ -55,7 +56,7 @@ export default function Approvals({ includeCorrections = true }: { includeCorrec
               </div>
               <div className="flex gap-2">
                 <button className="btn-primary btn-sm" disabled={!!busy} onClick={() => act(`l${l.id}`, `/api/leave/${l.id}/decide`, { approve: true }, `Approved ${l.name}'s leave.`)}>
-                  {l.status === "pending_hr" ? "Approve" : "Approve, send to HR"}
+                  {l.status === "pending_hr" ? "Approve" : me?.role === "hr" ? "Approve for manager" : "Approve, send to HR"}
                 </button>
                 <button className="btn-ghost btn-sm" disabled={!!busy} onClick={() => act(`l${l.id}`, `/api/leave/${l.id}/decide`, { approve: false }, `Rejected ${l.name}'s leave.`)}>
                   Reject
